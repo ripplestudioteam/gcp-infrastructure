@@ -230,18 +230,49 @@ could present a valid GitHub OIDC token and impersonate the deployer service
 account**, gaining whatever permissions it holds. The condition is what turns
 "any GitHub Actions run" into "a run in *this* repository."
 
-The workflow expects these GitHub configuration values (all are resource
-identifiers, not secrets):
+### Deploy on push
 
-| Kind | Name | Example |
+Once the setup below is in place, deployment is automatic: a push to `main`
+runs `apply-dev` with no gate, then `apply-prod`, which pauses for a required
+reviewer to approve the `production` GitHub Environment before it applies. Dev is
+continuous; prod is one click away but never unattended.
+
+The pipeline needs no committed variable values. Terraform inputs are supplied at
+run time as `TF_VAR_*` from **per-environment GitHub Variables**, so no project id
+or sizing lives in the repository. Universal names (VPC, instance, service
+account, secret ids) and the placeholder image come from variable defaults; only
+the per-environment differentiators below are set in GitHub.
+
+The workflow expects these GitHub **repository variables** (all are resource
+identifiers or non-secret config, not credentials — set under Settings → Secrets
+and variables → Actions → Variables):
+
+| Name | Example / values | Used by |
 |---|---|---|
-| Repo variable | `WIF_PROVIDER` | `projects/123456789/locations/global/workloadIdentityPools/github/providers/github` |
-| Repo variable | `TF_STATE_BUCKET` | `your-tf-state-bucket` |
-| Repo variable | `DEV_DEPLOYER_SA` | `bookings-api-dev-deployer@YOUR_DEV_PROJECT.iam.gserviceaccount.com` |
-| Repo variable | `PROD_DEPLOYER_SA` | `bookings-api-prod-deployer@YOUR_PROD_PROJECT.iam.gserviceaccount.com` |
+| `WIF_PROVIDER` | `projects/123456789/locations/global/workloadIdentityPools/github/providers/github` | all cloud jobs |
+| `TF_STATE_BUCKET` | `your-tf-state-bucket` | all cloud jobs |
+| `DEV_DEPLOYER_SA` / `PROD_DEPLOYER_SA` | `...@YOUR_PROJECT.iam.gserviceaccount.com` | auth |
+| `DEV_PROJECT_ID` / `PROD_PROJECT_ID` | `your-dev-project` / `your-prod-project` | `project_id` |
+| `DEV_DB_TIER` / `PROD_DB_TIER` | `db-f1-micro` / `db-custom-1-3840` | `db_tier` |
+| `DEV_DB_AVAILABILITY_TYPE` / `PROD_DB_AVAILABILITY_TYPE` | `ZONAL` / `REGIONAL` | `db_availability_type` |
+| `DEV_DB_DELETION_PROTECTION` / `PROD_DB_DELETION_PROTECTION` | `false` / `true` | `db_deletion_protection` |
+| `DEV_DB_BACKUP_ENABLED` / `PROD_DB_BACKUP_ENABLED` | `false` / `true` | `db_backup_enabled` |
+| `DEV_DB_PITR` / `PROD_DB_PITR` | `false` / `true` | `db_point_in_time_recovery_enabled` |
+| `DEV_RUN_MIN_INSTANCES` / `PROD_RUN_MIN_INSTANCES` | `0` / `1` | `run_min_instances` |
+
+These `DEV_*/PROD_*` pairs are exactly the values that distinguish the two
+`terraform.tfvars.example` files — dev/prod still differ only in variable values,
+now sourced from GitHub instead of a local file. The `production` Environment is
+used only for its required-reviewer gate; it needs no variables of its own.
 
 The deployer service account is distinct from the *runtime* service account the
 Cloud Run module creates: the deployer runs Terraform, the runtime runs the app.
+
+**What cannot be verified without a live project:** the workflow YAML and its
+logic are checked in CI, but a real `apply` requires the WIF provider, the state
+bucket, and the GitHub Variables above to exist. A GitHub Action cannot create
+its own cloud credentials, so that one-time setup is a prerequisite, not
+something the pipeline bootstraps.
 
 ## Cost
 

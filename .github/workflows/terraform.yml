@@ -95,6 +95,19 @@ jobs:
       fail-fast: false
       matrix:
         environment: [dev, prod]
+    # Terraform reads these automatically as var values. They come from
+    # per-environment GitHub Variables (DEV_*/PROD_*) set in repo settings, so no
+    # project id or sizing lives in the repo. The ternary picks the right set for
+    # the matrix leg. Universal names/image come from variable defaults.
+    env:
+      TF_VAR_environment: ${{ matrix.environment }}
+      TF_VAR_project_id: ${{ matrix.environment == 'dev' && vars.DEV_PROJECT_ID || vars.PROD_PROJECT_ID }}
+      TF_VAR_db_tier: ${{ matrix.environment == 'dev' && vars.DEV_DB_TIER || vars.PROD_DB_TIER }}
+      TF_VAR_db_availability_type: ${{ matrix.environment == 'dev' && vars.DEV_DB_AVAILABILITY_TYPE || vars.PROD_DB_AVAILABILITY_TYPE }}
+      TF_VAR_db_deletion_protection: ${{ matrix.environment == 'dev' && vars.DEV_DB_DELETION_PROTECTION || vars.PROD_DB_DELETION_PROTECTION }}
+      TF_VAR_db_backup_enabled: ${{ matrix.environment == 'dev' && vars.DEV_DB_BACKUP_ENABLED || vars.PROD_DB_BACKUP_ENABLED }}
+      TF_VAR_db_point_in_time_recovery_enabled: ${{ matrix.environment == 'dev' && vars.DEV_DB_PITR || vars.PROD_DB_PITR }}
+      TF_VAR_run_min_instances: ${{ matrix.environment == 'dev' && vars.DEV_RUN_MIN_INSTANCES || vars.PROD_RUN_MIN_INSTANCES }}
     steps:
       - uses: actions/checkout@v4
 
@@ -165,6 +178,15 @@ jobs:
     needs: [validate, tflint]
     runs-on: ubuntu-latest
     environment: dev
+    env:
+      TF_VAR_environment: dev
+      TF_VAR_project_id: ${{ vars.DEV_PROJECT_ID }}
+      TF_VAR_db_tier: ${{ vars.DEV_DB_TIER }}
+      TF_VAR_db_availability_type: ${{ vars.DEV_DB_AVAILABILITY_TYPE }}
+      TF_VAR_db_deletion_protection: ${{ vars.DEV_DB_DELETION_PROTECTION }}
+      TF_VAR_db_backup_enabled: ${{ vars.DEV_DB_BACKUP_ENABLED }}
+      TF_VAR_db_point_in_time_recovery_enabled: ${{ vars.DEV_DB_PITR }}
+      TF_VAR_run_min_instances: ${{ vars.DEV_RUN_MIN_INSTANCES }}
     steps:
       - uses: actions/checkout@v4
 
@@ -195,6 +217,15 @@ jobs:
     needs: [apply-dev]
     runs-on: ubuntu-latest
     environment: production
+    env:
+      TF_VAR_environment: prod
+      TF_VAR_project_id: ${{ vars.PROD_PROJECT_ID }}
+      TF_VAR_db_tier: ${{ vars.PROD_DB_TIER }}
+      TF_VAR_db_availability_type: ${{ vars.PROD_DB_AVAILABILITY_TYPE }}
+      TF_VAR_db_deletion_protection: ${{ vars.PROD_DB_DELETION_PROTECTION }}
+      TF_VAR_db_backup_enabled: ${{ vars.PROD_DB_BACKUP_ENABLED }}
+      TF_VAR_db_point_in_time_recovery_enabled: ${{ vars.PROD_DB_PITR }}
+      TF_VAR_run_min_instances: ${{ vars.PROD_RUN_MIN_INSTANCES }}
     steps:
       - uses: actions/checkout@v4
 
