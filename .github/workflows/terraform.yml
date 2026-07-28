@@ -88,7 +88,12 @@ jobs:
   # -------------------------------------------------------------------------
   plan:
     name: plan (${{ matrix.environment }})
-    if: github.event_name == 'pull_request'
+    # Only run once the cloud pipeline is configured. WIF_PROVIDER is the marker
+    # for "the GitHub Variables and Workload Identity Federation exist"; until
+    # then these jobs skip (neutral, not failed) so a freshly cloned repo has
+    # green CI on lint/validate and deployment switches on automatically once the
+    # variables are set. See the README's CI/CD section for the full variable set.
+    if: github.event_name == 'pull_request' && vars.WIF_PROVIDER != ''
     needs: [validate, tflint]
     runs-on: ubuntu-latest
     strategy:
@@ -174,7 +179,9 @@ jobs:
   # -------------------------------------------------------------------------
   apply-dev:
     name: apply (dev)
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Gated on the pipeline being configured (see the plan job). Skips cleanly
+    # until WIF_PROVIDER and the DEV_* variables are set.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.WIF_PROVIDER != ''
     needs: [validate, tflint]
     runs-on: ubuntu-latest
     environment: dev
@@ -213,7 +220,9 @@ jobs:
   # -------------------------------------------------------------------------
   apply-prod:
     name: apply (prod)
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Gated on configuration and on apply-dev succeeding, then held for the
+    # production environment's required reviewer.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.WIF_PROVIDER != ''
     needs: [apply-dev]
     runs-on: ubuntu-latest
     environment: production

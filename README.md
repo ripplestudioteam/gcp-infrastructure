@@ -237,6 +237,13 @@ runs `apply-dev` with no gate, then `apply-prod`, which pauses for a required
 reviewer to approve the `production` GitHub Environment before it applies. Dev is
 continuous; prod is one click away but never unattended.
 
+The cloud jobs (plan and both applies) are gated on `WIF_PROVIDER` being set —
+the marker that this configuration exists. Until you set the variables below,
+those jobs **skip cleanly** rather than fail, so lint and validate stay green on
+a fresh clone and deployment activates automatically the moment the variables are
+present. (If you push before configuring, that is why the deploy jobs show as
+skipped, not red.)
+
 The pipeline needs no committed variable values. Terraform inputs are supplied at
 run time as `TF_VAR_*` from **per-environment GitHub Variables**, so no project id
 or sizing lives in the repository. Universal names (VPC, instance, service
