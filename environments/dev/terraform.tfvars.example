@@ -1,0 +1,34 @@
+# Copy to terraform.tfvars and fill in. terraform.tfvars is gitignored.
+#
+# dev profile: scale to zero, shared-core database, no HA, no deletion
+# protection, no backups. Cheapest possible footprint for a throwaway
+# environment.
+
+project_id  = "your-dev-project-id"
+region      = "us-central1"
+environment = "dev"
+
+# Networking
+network_name = "bookings-dev"
+subnet_cidr  = "10.10.0.0/24"
+
+# Database — shared-core, single zone, unprotected, no backups.
+db_instance_name                  = "bookings-dev"
+db_tier                           = "db-f1-micro"
+db_availability_type              = "ZONAL"
+db_deletion_protection            = false
+db_backup_enabled                 = false
+db_point_in_time_recovery_enabled = false
+database_url_secret_id            = "bookings-dev-database-url"
+
+# Application service — scale to zero, public.
+service_name          = "bookings-api-dev"
+service_account_id    = "bookings-api-dev-run"
+image                 = "us-docker.pkg.dev/cloudrun/container/hello"
+run_min_instances     = 0
+run_max_instances     = 2
+allow_unauthenticated = true
+secret_key_secret_id  = "bookings-dev-secret-key"
+
+# Artifact Registry
+artifact_repository_id = "bookings-api-dev"

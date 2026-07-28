@@ -1,0 +1,39 @@
+# Copy to terraform.tfvars and fill in. terraform.tfvars is gitignored.
+#
+# prod profile: one warm instance, regional HA database, point-in-time
+# recovery, deletion protection on. Same wiring as dev — only these values
+# change.
+
+project_id  = "your-prod-project-id"
+region      = "us-central1"
+environment = "prod"
+
+# Networking — distinct CIDR from dev so the two could ever be peered/audited
+# without overlap.
+network_name = "bookings-prod"
+subnet_cidr  = "10.20.0.0/24"
+
+# Database — regional HA, protected, backed up with PITR. A shared-core tier
+# cannot do regional HA, so prod uses a dedicated-core custom tier.
+db_instance_name                  = "bookings-prod"
+db_tier                           = "db-custom-1-3840"
+db_availability_type              = "REGIONAL"
+db_deletion_protection            = true
+db_backup_enabled                 = true
+db_point_in_time_recovery_enabled = true
+db_transaction_log_retention_days = 7
+database_url_secret_id            = "bookings-prod-database-url"
+
+# Application service — one warm instance to avoid cold starts, public.
+service_name          = "bookings-api-prod"
+service_account_id    = "bookings-api-prod-run"
+image                 = "us-docker.pkg.dev/cloudrun/container/hello"
+run_min_instances     = 1
+run_max_instances     = 10
+run_cpu               = "1"
+run_memory            = "512Mi"
+allow_unauthenticated = true
+secret_key_secret_id  = "bookings-prod-secret-key"
+
+# Artifact Registry
+artifact_repository_id = "bookings-api-prod"

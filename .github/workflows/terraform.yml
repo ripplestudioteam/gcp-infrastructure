@@ -1,0 +1,215 @@
+name: Terraform
+
+# validate/tflint/plan run on every pull request; merges to main apply dev
+# automatically and then apply prod behind a required-reviewer gate.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Least-privilege token. id-token is required to mint the short-lived
+# credential for Workload Identity Federation; pull-requests lets the plan job
+# post its output as a comment. No long-lived service account JSON key exists
+# anywhere in this pipeline.
+permissions:
+  contents: read
+  id-token: write
+  pull-requests: write
+
+concurrency:
+  group: terraform-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TF_VERSION: "1.9.8"
+  TFLINT_VERSION: "v0.53.0"
+
+jobs:
+  # -------------------------------------------------------------------------
+  # Static checks: formatting, provider-less init, and schema validation for
+  # every module and environment in parallel. No cloud credentials needed.
+  # -------------------------------------------------------------------------
+  validate:
+    name: validate (${{ matrix.dir }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        dir:
+          - modules/networking
+          - modules/database
+          - modules/cloud_run
+          - environments/dev
+          - environments/prod
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: fmt
+        run: terraform -chdir=${{ matrix.dir }} fmt -check -recursive
+
+      - name: init
+        run: terraform -chdir=${{ matrix.dir }} init -backend=false
+
+      - name: validate
+        run: terraform -chdir=${{ matrix.dir }} validate
+
+  # -------------------------------------------------------------------------
+  # Lint with the Google ruleset (catches invalid machine types, deprecated
+  # arguments, missing required attributes, and similar provider-specific
+  # issues that `validate` does not).
+  # -------------------------------------------------------------------------
+  tflint:
+    name: tflint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: terraform-linters/setup-tflint@v4
+        with:
+          tflint_version: ${{ env.TFLINT_VERSION }}
+
+      - name: init plugins
+        run: tflint --init
+        env:
+          # Lets tflint download the Google ruleset release without hitting
+          # the anonymous GitHub API rate limit.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: run
+        run: tflint --recursive --format compact
+
+  # -------------------------------------------------------------------------
+  # Plan both environments on pull requests and post the result as a PR
+  # comment so review happens against the actual diff.
+  # -------------------------------------------------------------------------
+  plan:
+    name: plan (${{ matrix.environment }})
+    if: github.event_name == 'pull_request'
+    needs: [validate, tflint]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: [dev, prod]
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ matrix.environment == 'dev' && vars.DEV_DEPLOYER_SA || vars.PROD_DEPLOYER_SA }}
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: init
+        run: terraform -chdir=environments/${{ matrix.environment }} init -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+
+      - name: plan
+        id: plan
+        run: terraform -chdir=environments/${{ matrix.environment }} plan -no-color -input=false -lock-timeout=120s
+        continue-on-error: true
+
+      - name: comment
+        uses: actions/github-script@v7
+        env:
+          PLAN: ${{ steps.plan.outputs.stdout }}
+          ENVIRONMENT: ${{ matrix.environment }}
+          OUTCOME: ${{ steps.plan.outcome }}
+        with:
+          script: |
+            const { PLAN, ENVIRONMENT, OUTCOME } = process.env;
+            const marker = `<!-- tf-plan-${ENVIRONMENT} -->`;
+            // Truncate: PR comments have a 65k character limit.
+            const body = marker + `\n### Terraform plan — \`${ENVIRONMENT}\` (${OUTCOME})\n` +
+              '```terraform\n' + PLAN.slice(0, 60000) + '\n```';
+
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+            });
+            const existing = comments.find((c) => c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body,
+              });
+            }
+
+      - name: fail if plan errored
+        if: steps.plan.outcome == 'failure'
+        run: exit 1
+
+  # -------------------------------------------------------------------------
+  # Apply dev automatically once a change lands on main.
+  # -------------------------------------------------------------------------
+  apply-dev:
+    name: apply (dev)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [validate, tflint]
+    runs-on: ubuntu-latest
+    environment: dev
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.DEV_DEPLOYER_SA }}
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: init
+        run: terraform -chdir=environments/dev init -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+
+      - name: apply
+        run: terraform -chdir=environments/dev apply -auto-approve -input=false -lock-timeout=120s
+
+  # -------------------------------------------------------------------------
+  # Apply prod only after dev succeeds AND a human approves the "production"
+  # GitHub Environment. The required reviewer is configured on that environment
+  # in repo settings; this workflow just references it.
+  # -------------------------------------------------------------------------
+  apply-prod:
+    name: apply (prod)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [apply-dev]
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.PROD_DEPLOYER_SA }}
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: init
+        run: terraform -chdir=environments/prod init -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+
+      - name: apply
+        run: terraform -chdir=environments/prod apply -auto-approve -input=false -lock-timeout=120s

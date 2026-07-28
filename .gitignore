@@ -1,0 +1,36 @@
+# --- Terraform ---
+# Local provider/module cache and lock artifacts that are machine-specific.
+.terraform/
+.terraform.tfstate.lock.info
+
+# State must never be committed: it contains generated passwords and the
+# assembled DATABASE_URL in plaintext. It lives in the private, versioned GCS
+# backend instead.
+*.tfstate
+*.tfstate.*
+
+# Real variable values often carry project ids and other environment specifics.
+# Only the *.example templates are tracked.
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+
+# Crash logs and plan output files.
+crash.log
+crash.*.log
+*.tfplan
+
+# --- Secrets / local config ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*-key.json
+credentials.json
+gha-creds-*.json
+
+# --- Editor / OS noise ---
+.DS_Store
+.idea/
+.vscode/
