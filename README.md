@@ -111,6 +111,21 @@ terraform plan
 terraform apply
 ```
 
+### Getting the repository onto GitHub
+
+The first push cannot be automated by a GitHub Action: a workflow only runs once
+its repository already exists on GitHub, so the initial upload has to come from a
+machine that holds GitHub credentials. `scripts/bootstrap-github.sh` does that
+once (it uses the `gh` CLI's auth, sets the required commit identity, creates the
+repo if needed, and pushes):
+
+```bash
+./scripts/bootstrap-github.sh
+```
+
+Everything after that first push — including committing formatting fixes back to
+branches — is handled automatically by the workflows below.
+
 ## Design decisions
 
 **Cloud SQL has no public IP; Cloud Run reaches it over a unix socket.**
@@ -167,6 +182,15 @@ not grow without bound while recent rollback targets remain available.
 - **apply-dev** — runs automatically when a change merges to `main`.
 - **apply-prod** — runs only after dev succeeds **and** a human approves the
   `production` GitHub Environment, which is configured with a required reviewer.
+
+A second workflow, `auto-format.yml`, runs `terraform fmt` on every pull request
+and, when it changes anything, **commits and pushes the formatting fix back to
+the branch automatically** — authored as `Ripple Studio`, not the default
+`github-actions[bot]`. Write access is scoped to that workflow alone; the
+validate/plan/apply pipeline stays read-only. Because commits pushed with the
+built-in `GITHUB_TOKEN` do not re-trigger workflows, the auto-commit cannot loop.
+It is limited to pull requests from branches within this repository, since a
+fork's token is read-only and cannot push here.
 
 ### Workload Identity Federation
 

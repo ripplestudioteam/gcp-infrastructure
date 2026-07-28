@@ -1,0 +1,50 @@
+name: Auto-format
+
+# Applies `terraform fmt` on every pull request and commits the result straight
+# back to the branch, so canonical formatting is automatic rather than a manual
+# fix a human has to make when the validate workflow's fmt check fails.
+on:
+  pull_request:
+
+# Write access is scoped to THIS workflow only (the validate/plan/apply pipeline
+# in terraform.yml stays read-only + id-token). The job needs it to push the
+# formatting commit back.
+permissions:
+  contents: write
+
+jobs:
+  fmt:
+    name: terraform fmt (auto-commit)
+    # A fork's GITHUB_TOKEN is read-only and cannot push here, so limit this to
+    # pull requests raised from branches within this repository.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      # Check out the actual PR branch (not the merge ref) so a commit made here
+      # lands back on that branch. persist-credentials (the default) leaves the
+      # GITHUB_TOKEN configured for the push below.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref }}
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+
+      - name: fmt
+        run: terraform fmt -recursive
+
+      # Commit and push only when fmt actually changed something. Authored as the
+      # studio identity per project policy — deliberately not github-actions[bot].
+      # Note: commits pushed with GITHUB_TOKEN do not themselves trigger further
+      # workflow runs, so this cannot loop.
+      - name: commit and push if formatting changed
+        run: |
+          if [[ -z "$(git status --porcelain)" ]]; then
+            echo "Already canonically formatted; nothing to commit."
+            exit 0
+          fi
+          git config user.name "Ripple Studio"
+          git config user.email "ripple.studio.team@gmail.com"
+          git commit -am "style: terraform fmt"
+          git push origin "HEAD:${GITHUB_HEAD_REF}"
